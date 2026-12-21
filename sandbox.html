@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gravity Sorter Sandbox</title>
+<style>
+  :root { --bg:#05060d; --panel:#0d1020; --line:#222846; --text:#cfd6f5; --dim:#7b84ad; --accent:#6ea8ff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--text); font:13px/1.35 system-ui,Segoe UI,sans-serif; overflow:hidden; }
+  #app { display:flex; height:100%; }
+  #side { width:310px; flex:none; background:var(--panel); border-right:1px solid var(--line); overflow-y:auto; padding:12px; }
+  #stage { flex:1; position:relative; min-width:0; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; touch-action:none; cursor:crosshair; }
+  h1 { font-size:15px; margin:0 0 2px; } h2 { font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--dim); margin:16px 0 6px; border-top:1px solid var(--line); padding-top:10px; }
+  .sub { color:var(--dim); font-size:11px; }
+  .row { display:flex; align-items:center; gap:8px; margin:4px 0; }
+  .row label { flex:0 0 96px; color:var(--dim); } .row input[type=range] { flex:1; min-width:0; } .row .val { flex:0 0 46px; text-align:right; font-variant-numeric:tabular-nums; }
+  button { background:#171c36; color:var(--text); border:1px solid var(--line); border-radius:5px; padding:5px 9px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--accent); } button.on { background:#25407a; border-color:var(--accent); }
+  .btns { display:flex; flex-wrap:wrap; gap:6px; }
+  select { background:#171c36; color:var(--text); border:1px solid var(--line); border-radius:5px; padding:4px; font:inherit; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:middle; }
+  table.m { border-collapse:collapse; margin:4px 0; } table.m td,table.m th { width:46px; height:30px; text-align:center; padding:0; font-weight:normal; }
+  table.m td button { width:42px; padding:3px 0; font-size:15px; }
+  .mat { border:1px solid var(--line); border-radius:6px; padding:6px 8px; margin:6px 0; }
+  .mat b { display:block; margin-bottom:2px; }
+  #score { position:absolute; top:10px; right:12px; background:#0d1020cc; border:1px solid var(--line); border-radius:6px; padding:6px 10px; pointer-events:none; }
+  #help { position:absolute; left:12px; bottom:10px; color:var(--dim); font-size:12px; pointer-events:none; text-shadow:0 0 4px #000; max-width:70%; }
+  #wellpanel { border:1px solid var(--line); border-radius:6px; padding:6px 8px; display:none; }
+  @media (max-width:700px){ #side{width:240px} }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <h1>Gravity Sorter — sandbox</h1>
+    <div class="sub">Throwaway physics feel-tester. Velocity Verlet, fixed 1/120 s step, deterministic.</div>
+
+    <h2>Simulation</h2>
+    <div class="btns">
+      <button id="bPlay" class="on">Pause</button>
+      <button id="bStep">Step</button>
+      <button id="bReset">Reset</button>
+      <button id="bClear">Clear bodies</button>
+    </div>
+    <div id="simSliders"></div>
+    <div class="row"><label><input type="checkbox" id="cTrails" checked> trails</label>
+      <label><input type="checkbox" id="cField" checked> field</label>
+      <label><input type="checkbox" id="cPreview" checked> preview</label></div>
+
+    <h2>Gravity boundary</h2>
+    <div class="row"><label><input type="checkbox" id="cBndOn" checked> enabled</label>
+      <label><input type="checkbox" id="cBnd" checked> show</label></div>
+    <div id="bndSliders"></div>
+    <div class="sub">Beyond this distance from <i>any</i> well, gravity is multiplied by the boost. Same boundary for all wells.</div>
+
+    <h2>Spawn</h2>
+    <div class="btns">
+      <button id="bRing">Mixed ring</button>
+      <button id="bBlob">Mixed blob</button>
+    </div>
+    <div class="row"><label>launch material</label><select id="launchMat"></select></div>
+    <div id="spawnSliders"></div>
+    <div class="sub">Ring/blob start every material at the <i>same</i> circular speed (as if coupling = 1), so differences in coupling make them precess apart.</div>
+
+    <h2>Materials</h2>
+    <div id="mats"></div>
+
+    <h2>Pair interactions <span class="sub">(click to cycle)</span></h2>
+    <div id="matrix"></div>
+    <div class="sub">⇄ attract &nbsp; ⇆ repel &nbsp; · neutral. Short-range only. Same-material pairs merge on contact if “merges” is on.</div>
+
+    <h2>Selected well</h2>
+    <div id="wellpanel"></div>
+    <div class="sub" id="noWell">Click a well to edit it.</div>
+  </div>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="score"></div>
+    <div id="help">drag wells / collectors · wheel on well = strength · double-click = new well · Del = remove well<br>
+      <b>drag on empty space (or right-drag)</b> = slingshot-launch a body, with predicted path</div>
+  </div>
+</div>
+
+<script>
+'use strict';
+// ───────────────────────── Sim core (pure, no DOM) ─────────────────────────
+const DT = 1/120;
+
+const P = {              // global params
+  soft: 12,              // softening ε (px)
+  damp: 0,               // light linear damping (1/s)
+  pairK: 500,            // pair force strength
+  pairR: 60,             // pair force range
+  aggK: 4000,            // mass self-gravity: accel on a = aggK*m_b*fade/(d²+ε²); bigger clumps pull harder
+  aggR: 90,              // self-gravity range (px), fades to 0 here
+  aggSame: true,         // self-gravity only between same-material bodies (aggregation)
+  speed: 1,              // sim speed multiplier
+  previewT: 6,           // preview seconds
+  bndOn: true,           // far-field gravity boost enabled
+  bndR: 300,             // boundary radius from each well (px), shared by all wells
+  bndBoost: 3,           // gravity multiplier beyond the boundary
+  bndW: 0,               // transition width (px); 0 = hard step
+  wallRest: 0.9,         // screen-edge bounciness (1 = perfectly elastic, 0 = dead stop)
+  colK: 500,            // colour-well (collector) pull on its own material, accel at centre (px/s²)
+  colDrag: 1.5,          // colour-well drag (1/s at centre, fades to 0 at colR)
+  colR: 110,            // colour-well max reach (px); pull fades linearly to 0 here
+};
+
+// gravity multiplier at distance r from a well (1 inside boundary, bndBoost outside)
+function boundaryMul(r){
+  if (!P.bndOn) return 1;
+  let t;
+  if (P.bndW<=0) t = r>=P.bndR ? 1 : 0;
+  else { t=(r-(P.bndR-P.bndW/2))/P.bndW; t=t<=0?0:t>=1?1:t*t*(3-2*t); }
+  return 1+(P.bndBoost-1)*t;
+}
+
+const MATS = [
+  { name:'Copper', color:'#ff9a3c', mass:1.0, coup:1.00, rest:0.50, merge:true },
+  { name:'Ice',    color:'#5fd8ff', mass:0.8, coup:0.95, rest:0.80, merge:true },
+  { name:'Slag',   color:'#c47bff', mass:1.6, coup:1.10, rest:0.20, merge:true },
+];
+// symmetric pair rules: 1 attract, -1 repel, 0 neutral
+const RULES = [[0,-1,0],[-1,0,1],[0,1,0]];
+
+const radiusOf = m => 3.2*Math.sqrt(m) + 1.5;
+
+function mkBody(x,y,vx,vy,mat,mass){
+  const m = mass ?? MATS[mat].mass;
+  return { x,y,vx,vy,ax:0,ay:0,m,mat,r:radiusOf(m),trail:[],probe:false };
+}
+
+function accel(S){
+  const B = S.bodies, n = B.length, eps2 = P.soft*P.soft;
+  for (let i=0;i<n;i++){
+    const b = B[i]; let ax=0, ay=0;
+    const c = MATS[b.mat].coup;
+    for (const w of S.wells){
+      if (!w.on || !w.aff[b.mat]) continue;
+      const dx=w.x-b.x, dy=w.y-b.y, d2=dx*dx+dy*dy+eps2;
+      const s = (w.rep?-1:1) * w.GM * c * boundaryMul(Math.sqrt(dx*dx+dy*dy)) / (d2*Math.sqrt(d2));
+      ax += s*dx; ay += s*dy;
+    }
+    // collector wells: pull only their own material, short range, linear falloff to zero at colR
+    if (P.colK>0) for (const c of S.cols){
+      if (c.mat!==b.mat) continue;
+      const dx=c.x-b.x, dy=c.y-b.y, d2=dx*dx+dy*dy;
+      if (d2>=P.colR*P.colR || d2<1e-6) continue;
+      const d=Math.sqrt(d2), s=P.colK*(1-d/P.colR)/d;
+      ax += s*dx; ay += s*dy;
+      const k=P.colDrag*(1-d/P.colR);          // drag inside the same zone so orbits decay
+      ax -= k*b.vx; ay -= k*b.vy;
+    }
+    b.ax=ax; b.ay=ay;
+  }
+  if (P.aggK>0){                                   // mass-dependent attraction: merged clumps pull harder
+    const AR=P.aggR, AR2=AR*AR, ae2=64;
+    for (let i=0;i<n;i++){ const a=B[i];
+      for (let j=i+1;j<n;j++){ const b=B[j];
+        if (P.aggSame && a.mat!==b.mat) continue;
+        const dx=b.x-a.x, dy=b.y-a.y, d2=dx*dx+dy*dy;
+        if (d2>=AR2 || d2<1e-6) continue;
+        const d=Math.sqrt(d2), f=1-d/AR, k=P.aggK*f*f/((d2+ae2)*d);
+        a.ax += k*b.m*dx; a.ay += k*b.m*dy;      // a pulled toward b by b's mass
+        b.ax -= k*a.m*dx; b.ay -= k*a.m*dy;
+      }
+    }
+  }
+  const R=P.pairR, R2=R*R;
+  if (P.pairK>0) for (let i=0;i<n;i++){ const a=B[i];
+    for (let j=i+1;j<n;j++){ const b=B[j];
+      const dx=b.x-a.x, dy=b.y-a.y, d2=dx*dx+dy*dy;
+      if (d2>=R2 || d2<1e-6) continue;
+      const rule = RULES[a.mat][b.mat]; if (!rule) continue;
+      const d=Math.sqrt(d2), f = P.pairK*(1-d/R)*rule/d;   // +ve = toward each other
+      a.ax += f*dx/a.m; a.ay += f*dy/a.m;
+      b.ax -= f*dx/b.m; b.ay -= f*dy/b.m;
+    }
+  }
+}
+
+function step(S){
+  const B=S.bodies, h=DT;
+  accel(S);
+  for (const b of B){ b.x += b.vx*h + 0.5*b.ax*h*h; b.y += b.vy*h + 0.5*b.ay*h*h; b.px=b.ax; b.py=b.ay; }
+  accel(S);
+  const damp = 1 - P.damp*h;
+  for (const b of B){ b.vx = (b.vx + 0.5*(b.px+b.ax)*h)*damp; b.vy = (b.vy + 0.5*(b.py+b.ay)*h)*damp; }
+  collide(S);
+  walls(S);
+  collect(S);
+  S.t += h; S.tick++;
+}
+
+function collide(S){
+  const B=S.bodies, dead=new Set();
+  for (let i=0;i<B.length;i++){ const a=B[i]; if (dead.has(a)) continue;
+    for (let j=i+1;j<B.length;j++){ const b=B[j]; if (dead.has(b)) continue;
+      const dx=b.x-a.x, dy=b.y-a.y, rr=a.r+b.r, d2=dx*dx+dy*dy;
+      if (d2>=rr*rr) continue;
+      if (a.mat===b.mat && MATS[a.mat].merge){            // coalesce, momentum conserved
+        const m=a.m+b.m;
+        a.vx=(a.m*a.vx+b.m*b.vx)/m; a.vy=(a.m*a.vy+b.m*b.vy)/m;
+        a.x=(a.m*a.x+b.m*b.x)/m;   a.y=(a.m*a.y+b.m*b.y)/m;
+        a.m=m; a.r=radiusOf(m); a.probe = a.probe||b.probe;
+        dead.add(b); S.merges++;
+      } else {                                              // bounce
+        const d=Math.sqrt(d2)||1e-3, nx=dx/d, ny=dy/d;
+        const e=Math.min(MATS[a.mat].rest, MATS[b.mat].rest);
+        const rv=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny;
+        const im=1/a.m+1/b.m;
+        if (rv<0){ const J=-(1+e)*rv/im;
+          a.vx-=J*nx/a.m; a.vy-=J*ny/a.m; b.vx+=J*nx/b.m; b.vy+=J*ny/b.m; }
+        const push=(rr-d)/im*0.8;                           // positional correction
+        a.x-=nx*push/a.m; a.y-=ny*push/a.m; b.x+=nx*push/b.m; b.y+=ny*push/b.m;
+      }
+    }
+  }
+  if (dead.size) S.bodies = B.filter(b=>!dead.has(b));
+}
+
+// screen edges act as hard surfaces: reflect velocity, scaled by wallRest
+function walls(S){
+  const e=P.wallRest;
+  for (const b of S.bodies){
+    if (b.x<b.r){ b.x=b.r; if (b.vx<0) b.vx=-b.vx*e; }
+    else if (b.x>W-b.r){ b.x=W-b.r; if (b.vx>0) b.vx=-b.vx*e; }
+    if (b.y<b.r){ b.y=b.r; if (b.vy<0) b.vy=-b.vy*e; }
+    else if (b.y>H-b.r){ b.y=H-b.r; if (b.vy>0) b.vy=-b.vy*e; }
+  }
+}
+
+function collect(S){
+  let any=false;
+  for (const b of S.bodies){
+    for (const c of S.cols){
+      if (c.mat!==b.mat) continue;
+      const dx=b.x-c.x, dy=b.y-c.y;
+      if (dx*dx+dy*dy < c.r*c.r){ b.dead=true; S.score[b.mat]+=b.m; any=true; break; }
+    }
+  }
+  if (any) S.bodies = S.bodies.filter(b=>!b.dead);
+}
+
+function cloneState(S){
+  return { t:S.t, tick:S.tick, merges:0, score:S.score.slice(), wells:S.wells, cols:S.cols,
+    bodies:S.bodies.map(b=>({...b,trail:[]})) };
+}
+
+// ───────────────────────── Scene / state ─────────────────────────
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+let W=0,H=0,DPR=1, stars=[];
+let S, rng, seed=1337, running=true, acc=0, selected=null;
+let UI = { launchMat:0, spawnN:60, ringR:170, spread:12 };
+
+function mulberry32(a){ return ()=>{ a|=0; a=a+0x6D2B79F5|0; let t=Math.imul(a^a>>>15,1|a);
+  t=t+Math.imul(t^t>>>7,61|t)^t; return ((t^t>>>14)>>>0)/4294967296; }; }
+
+function mkWell(x,y,GM=4e6){ return { x,y,GM,rep:false,on:true,aff:MATS.map(()=>true) }; }
+
+function resetScene(){
+  rng = mulberry32(seed);
+  S = { t:0,tick:0,merges:0,score:MATS.map(()=>0),bodies:[],wells:[],cols:[] };
+  S.wells.push(mkWell(W*0.42,H*0.5));
+  S.wells.push(mkWell(W*0.78,H*0.5,1.5e6));
+  S.cols = MATS.map((m,i)=>({ x:W*0.88, y:H*(0.22+0.28*i), r:26, mat:i }));
+  selected=null; refreshWellPanel();
+}
+
+function circSpeed(w,x,y){           // circular speed around well w, coupling = 1
+  const dx=x-w.x, dy=y-w.y, r2=dx*dx+dy*dy, d2=r2+P.soft*P.soft;
+  const a=w.GM*boundaryMul(Math.sqrt(r2))*Math.sqrt(r2)/(d2*Math.sqrt(d2));
+  return Math.sqrt(Math.sqrt(r2)*a);
+}
+
+function spawnMixed(kind){
+  const w=S.wells[0]; if(!w) return;
+  for (let i=0;i<UI.spawnN;i++){
+    const mat = Math.floor(rng()*MATS.length);
+    const ang = kind==='ring' ? (i/UI.spawnN)*Math.PI*2 : rng()*Math.PI*2;
+    const rad = kind==='ring' ? UI.ringR + (rng()-.5)*UI.spread*2 : UI.ringR + rng()*UI.spread*4;
+    const x=w.x+Math.cos(ang)*rad, y=w.y+Math.sin(ang)*rad;
+    const v=circSpeed(w,x,y)*(kind==='ring'?1:0.9+rng()*0.2);
+    S.bodies.push(mkBody(x,y,-Math.sin(ang)*v,Math.cos(ang)*v,mat));
+  }
+}
+
+// ───────────────────────── Rendering ─────────────────────────
+function resize(){
+  const r=cv.getBoundingClientRect(); DPR=window.devicePixelRatio||1;
+  const oldW=W, oldH=H; W=r.width; H=r.height;
+  cv.width=W*DPR; cv.height=H*DPR;
+  stars=Array.from({length:140},(_,i)=>{ const q=mulberry32(i+99); return {x:q()*W,y:q()*H,s:q()*1.4+.2,a:q()*.6+.2}; });
+  if (!S) resetScene();
+}
+
+function glow(x,y,r,col,a=1){
+  const g=ctx.createRadialGradient(x,y,0,x,y,r);
+  g.addColorStop(0,hexA(col,a)); g.addColorStop(1,hexA(col,0));
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(x,y,r,0,7); ctx.fill();
+}
+function hexA(h,a){ const n=parseInt(h.slice(1),16); return `rgba(${n>>16},${n>>8&255},${n&255},${a})`; }
+
+function draw(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.fillStyle='#05060d'; ctx.fillRect(0,0,W,H);
+  for (const s of stars){ ctx.fillStyle=`rgba(190,200,255,${s.a})`; ctx.fillRect(s.x,s.y,s.s,s.s); }
+
+  // field visualisation: range rings per well
+  if (document.getElementById('cField').checked){
+    for (const w of S.wells){
+      if (!w.on) continue;
+      const col = w.rep ? '#ff5a6a' : '#6ea8ff';
+      ctx.strokeStyle=hexA(col,0.10); ctx.lineWidth=1;
+      for (let k=1;k<=6;k++){ ctx.beginPath(); ctx.arc(w.x,w.y,k*55,0,7); ctx.stroke(); }
+    }
+  }
+  // gravity boundary: shared radius around every active well
+  if (P.bndOn && document.getElementById('cBnd').checked){
+    for (const w of S.wells){
+      if (!w.on) continue;
+      if (P.bndW>0){
+        const r0=Math.max(1,P.bndR-P.bndW/2), r1=P.bndR+P.bndW/2;
+        ctx.strokeStyle='rgba(255,210,90,0.10)'; ctx.lineWidth=r1-r0;
+        ctx.beginPath(); ctx.arc(w.x,w.y,(r0+r1)/2,0,7); ctx.stroke();
+      }
+      ctx.strokeStyle='rgba(255,210,90,0.7)'; ctx.lineWidth=1.5; ctx.setLineDash([8,6]);
+      ctx.beginPath(); ctx.arc(w.x,w.y,P.bndR,0,7); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.fillStyle='rgba(255,210,90,0.8)'; ctx.font='11px system-ui';
+    const w0=S.wells.find(w=>w.on);
+    if (w0) ctx.fillText(`gravity ×${P.bndBoost.toFixed(1)} beyond ${Math.round(P.bndR)}px`, w0.x+P.bndR*0.7071+6, w0.y-P.bndR*0.7071);
+  }
+  // collectors
+  for (const c of S.cols){
+    const m=MATS[c.mat];
+    ctx.strokeStyle=m.color; ctx.lineWidth=2; ctx.setLineDash([5,4]);
+    ctx.beginPath(); ctx.arc(c.x,c.y,c.r,0,7); ctx.stroke(); ctx.setLineDash([]);
+    glow(c.x,c.y,c.r*1.6,m.color,.18);
+    if (P.colK>0){ ctx.strokeStyle=hexA(m.color,.25); ctx.lineWidth=1; ctx.beginPath(); ctx.arc(c.x,c.y,P.colR,0,7); ctx.stroke(); }
+  }
+  // wells
+  ctx.globalCompositeOperation='lighter';
+  for (const w of S.wells){
+    const col = !w.on ? '#555a70' : w.rep ? '#ff5a6a' : '#7fb0ff';
+    const size = 18+Math.min(26,Math.sqrt(w.GM)/80);
+    glow(w.x,w.y,size*2.2,col,w.on?.55:.2);
+    ctx.fillStyle=hexA(col,.9); ctx.beginPath(); ctx.arc(w.x,w.y,5,0,7); ctx.fill();
+  }
+  // trails + bodies
+  const trails=document.getElementById('cTrails').checked;
+  for (const b of S.bodies){
+    const col=MATS[b.mat].color;
+    if (trails && b.trail.length>1){
+      ctx.strokeStyle=hexA(col,.35); ctx.lineWidth=1.2; ctx.beginPath();
+      ctx.moveTo(b.trail[0],b.trail[1]);
+      for (let i=2;i<b.trail.length;i+=2) ctx.lineTo(b.trail[i],b.trail[i+1]);
+      ctx.stroke();
+    }
+    glow(b.x,b.y,b.r*3,col,.35);
+    ctx.fillStyle=col; ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,7); ctx.fill();
+  }
+  ctx.globalCompositeOperation='source-over';
+  // selection ring
+  if (selected){ ctx.strokeStyle='#fff'; ctx.lineWidth=1; ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.arc(selected.x,selected.y,26,0,7); ctx.stroke(); ctx.setLineDash([]); }
+
+  // launch + preview
+  if (drag && drag.kind==='launch'){
+    const {sx,sy,cx,cy}=drag;
+    ctx.strokeStyle='#ffffff88'; ctx.beginPath(); ctx.moveTo(sx,sy); ctx.lineTo(cx,cy); ctx.stroke();
+    const col=MATS[UI.launchMat].color;
+    ctx.fillStyle=col; ctx.beginPath(); ctx.arc(sx,sy,MATS[UI.launchMat].mass**.5*3.2+1.5,0,7); ctx.fill();
+    if (document.getElementById('cPreview').checked) drawPreview(sx,sy,(cx-sx)*LAUNCH_K,(cy-sy)*LAUNCH_K,col);
+  }
+  updateScore();
+}
+const LAUNCH_K = 1.6;
+
+function drawPreview(x,y,vx,vy,col){
+  const C=cloneState(S), probe=mkBody(x,y,vx,vy,UI.launchMat); probe.probe=true; C.bodies.push(probe);
+  const steps=Math.round(P.previewT/DT); ctx.fillStyle=hexA(col,.9);
+  for (let k=0;k<steps;k++){
+    step(C);
+    const p=C.bodies.find(b=>b.probe); if(!p) break;
+    if (k%10===0){ ctx.beginPath(); ctx.arc(p.x,p.y,1.6,0,7); ctx.fill(); }
+  }
+}
+
+function updateScore(){
+  const el=document.getElementById('score');
+  const total=S.bodies.length;
+  const counts=MATS.map((_,i)=>S.bodies.filter(b=>b.mat===i).length);
+  el.innerHTML = MATS.map((m,i)=>`<div><span class="sw" style="background:${m.color}"></span>${m.name}: ${counts[i]} in space · <b>${S.score[i].toFixed(1)}</b> collected</div>`).join('')
+    + `<div class="sub">t=${S.t.toFixed(1)}s · bodies ${total} · merges ${S.merges}</div>`;
+}
+
+// ───────────────────────── Loop ─────────────────────────
+let last=performance.now();
+function frame(now){
+  const dt=Math.min(0.1,(now-last)/1000); last=now;
+  if (running){
+    acc += dt*P.speed;
+    let guard=0;
+    while (acc>=DT && guard++<400){ step(S); acc-=DT;
+      if (S.tick%3===0) for (const b of S.bodies){ b.trail.push(b.x,b.y); if (b.trail.length>56) b.trail.splice(0,2); } }
+  }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+// ───────────────────────── Input ─────────────────────────
+let drag=null;
+const pos=e=>{ const r=cv.getBoundingClientRect(); return [e.clientX-r.left,e.clientY-r.top]; };
+function hit(x,y){
+  for (const w of S.wells) if (Math.hypot(w.x-x,w.y-y)<22) return {kind:'well',o:w};
+  for (const c of S.cols)  if (Math.hypot(c.x-x,c.y-y)<c.r+4) return {kind:'col',o:c};
+  return null;
+}
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',e=>{
+  cv.setPointerCapture(e.pointerId);
+  const [x,y]=pos(e), h=(e.button===2||e.shiftKey)?null:hit(x,y);
+  if (h){ drag={kind:'move',o:h.o,dx:h.o.x-x,dy:h.o.y-y};
+    if (h.kind==='well'){ selected=h.o; refreshWellPanel(); } }
+  else { drag={kind:'launch',sx:x,sy:y,cx:x,cy:y}; if(!e.shiftKey&&e.button===0){ selected=null; refreshWellPanel(); } }
+});
+cv.addEventListener('pointermove',e=>{
+  if(!drag) return; const [x,y]=pos(e);
+  if (drag.kind==='move'){ drag.o.x=x+drag.dx; drag.o.y=y+drag.dy; }
+  else { drag.cx=x; drag.cy=y; }
+});
+cv.addEventListener('pointerup',e=>{
+  if(!drag) return;
+  if (drag.kind==='launch' && Math.hypot(drag.cx-drag.sx,drag.cy-drag.sy)>6){
+    S.bodies.push(mkBody(drag.sx,drag.sy,(drag.cx-drag.sx)*LAUNCH_K,(drag.cy-drag.sy)*LAUNCH_K,UI.launchMat));
+  }
+  drag=null;
+});
+cv.addEventListener('dblclick',e=>{ const [x,y]=pos(e); if(!hit(x,y)){ const w=mkWell(x,y,2e6); S.wells.push(w); selected=w; refreshWellPanel(); } });
+cv.addEventListener('wheel',e=>{
+  const [x,y]=pos(e), h=hit(x,y);
+  if (h && h.kind==='well'){ e.preventDefault(); h.o.GM=Math.max(0,h.o.GM*(e.deltaY<0?1.1:1/1.1)); selected=h.o; refreshWellPanel(); }
+},{passive:false});
+addEventListener('keydown',e=>{
+  if ((e.key==='Delete'||e.key==='Backspace') && selected && document.activeElement.tagName!=='INPUT'){
+    S.wells=S.wells.filter(w=>w!==selected); selected=null; refreshWellPanel(); }
+  if (e.key===' ' && document.activeElement.tagName!=='BUTTON'){ e.preventDefault(); togglePlay(); }
+});
+
+// ───────────────────────── UI building ─────────────────────────
+function slider(parent,label,min,max,stepv,get,set,fmt=v=>(+v).toFixed(2)){
+  const row=document.createElement('div'); row.className='row';
+  row.innerHTML=`<label>${label}</label><input type="range" min="${min}" max="${max}" step="${stepv}"><span class="val"></span>`;
+  const inp=row.querySelector('input'), val=row.querySelector('.val');
+  inp.value=get(); val.textContent=fmt(get());
+  inp.oninput=()=>{ set(+inp.value); val.textContent=fmt(+inp.value); };
+  parent.appendChild(row); return row;
+}
+function togglePlay(){ running=!running; const b=document.getElementById('bPlay'); b.textContent=running?'Pause':'Play'; b.classList.toggle('on',running); }
+
+function buildUI(){
+  const sim=document.getElementById('simSliders');
+  slider(sim,'speed',0.1,4,0.1,()=>P.speed,v=>P.speed=v);
+  slider(sim,'damping',0,0.5,0.01,()=>P.damp,v=>P.damp=v);
+  slider(sim,'softening ε',0,40,1,()=>P.soft,v=>P.soft=v,v=>v+'px');
+  slider(sim,'pair strength',0,2000,50,()=>P.pairK,v=>P.pairK=v,v=>v);
+  slider(sim,'pair range',10,150,5,()=>P.pairR,v=>P.pairR=v,v=>v+'px');
+  slider(sim,'mass pull',0,20000,250,()=>P.aggK,v=>P.aggK=v,v=>v);
+  slider(sim,'mass pull range',20,200,5,()=>P.aggR,v=>P.aggR=v,v=>v+'px');
+  const ar=document.createElement('div'); ar.className='row';
+  ar.innerHTML='<label style="flex:none"><input type="checkbox" checked> mass pull: same material only</label>';
+  ar.querySelector('input').onchange=e=>P.aggSame=e.target.checked; sim.appendChild(ar);
+  slider(sim,'wall bounce',0,1,0.05,()=>P.wallRest,v=>P.wallRest=v);
+  slider(sim,'colour well pull',0,2000,50,()=>P.colK,v=>P.colK=v,v=>v);
+  slider(sim,'colour well drag',0,5,0.1,()=>P.colDrag,v=>P.colDrag=v,v=>v.toFixed(1));
+  slider(sim,'colour well reach',30,300,5,()=>P.colR,v=>P.colR=v,v=>v+'px');
+  slider(sim,'preview time',1,15,1,()=>P.previewT,v=>P.previewT=v,v=>v+'s');
+
+  const bn=document.getElementById('bndSliders');
+  slider(bn,'radius',20,800,5,()=>P.bndR,v=>P.bndR=v,v=>v+'px');
+  slider(bn,'boost ×',0,10,0.1,()=>P.bndBoost,v=>P.bndBoost=v,v=>'×'+v.toFixed(1));
+  slider(bn,'transition',0,200,5,()=>P.bndW,v=>P.bndW=v,v=>v+'px');
+  document.getElementById('cBndOn').onchange=e=>P.bndOn=e.target.checked;
+
+  const sp=document.getElementById('spawnSliders');
+  slider(sp,'count',5,300,5,()=>UI.spawnN,v=>UI.spawnN=v,v=>v);
+  slider(sp,'radius',60,350,5,()=>UI.ringR,v=>UI.ringR=v,v=>v+'px');
+  slider(sp,'spread',0,40,1,()=>UI.spread,v=>UI.spread=v,v=>v+'px');
+
+  const sel=document.getElementById('launchMat');
+  MATS.forEach((m,i)=>sel.add(new Option(m.name,i)));
+  sel.onchange=()=>UI.launchMat=+sel.value;
+
+  const mats=document.getElementById('mats');
+  MATS.forEach((m,i)=>{
+    const d=document.createElement('div'); d.className='mat';
+    d.innerHTML=`<b><span class="sw" style="background:${m.color}"></span>${m.name}</b>`;
+    slider(d,'well coupling',0.5,1.5,0.01,()=>m.coup,v=>m.coup=v,v=>v.toFixed(2)+'g');
+    slider(d,'mass',0.2,4,0.1,()=>m.mass,v=>m.mass=v,v=>v.toFixed(1));
+    slider(d,'restitution',0,1,0.05,()=>m.rest,v=>m.rest=v);
+    const r=document.createElement('div'); r.className='row';
+    r.innerHTML=`<label><input type="checkbox" ${m.merge?'checked':''}> merges with same</label>`;
+    r.querySelector('input').onchange=e=>m.merge=e.target.checked;
+    d.appendChild(r); mats.appendChild(d);
+  });
+  buildMatrix();
+
+  document.getElementById('bPlay').onclick=togglePlay;
+  document.getElementById('bStep').onclick=()=>{ if(running) togglePlay(); step(S); };
+  document.getElementById('bReset').onclick=()=>{ resetScene(); };
+  document.getElementById('bClear').onclick=()=>{ S.bodies=[]; S.score=MATS.map(()=>0); S.merges=0; };
+  document.getElementById('bRing').onclick=()=>spawnMixed('ring');
+  document.getElementById('bBlob').onclick=()=>spawnMixed('blob');
+}
+
+const GLYPH={1:'⇄','-1':'⇆','0':'·'};
+function buildMatrix(){
+  const host=document.getElementById('matrix'); host.innerHTML='';
+  const t=document.createElement('table'); t.className='m';
+  let h='<tr><th></th>'+MATS.map(m=>`<th><span class="sw" style="background:${m.color}"></span></th>`).join('')+'</tr>';
+  t.innerHTML=h;
+  MATS.forEach((a,i)=>{
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<th><span class="sw" style="background:${a.color}"></span></th>`;
+    MATS.forEach((b,j)=>{
+      const td=document.createElement('td');
+      if (j<i){ td.innerHTML=''; }
+      else { const btn=document.createElement('button'); btn.textContent=GLYPH[RULES[i][j]];
+        btn.onclick=()=>{ const v=RULES[i][j]===0?1:RULES[i][j]===1?-1:0; RULES[i][j]=RULES[j][i]=v; btn.textContent=GLYPH[v]; };
+        td.appendChild(btn); }
+      tr.appendChild(td);
+    });
+    t.appendChild(tr);
+  });
+  host.appendChild(t);
+}
+
+function refreshWellPanel(){
+  const p=document.getElementById('wellpanel'), none=document.getElementById('noWell');
+  p.innerHTML=''; p.style.display=selected?'block':'none'; none.style.display=selected?'none':'block';
+  if(!selected) return; const w=selected;
+  slider(p,'strength',0,1e7,1e5,()=>w.GM,v=>w.GM=v,v=>(v/1e6).toFixed(1)+'M');
+  const r=document.createElement('div'); r.className='row';
+  r.innerHTML=`<label><input type="checkbox" id="wOn" ${w.on?'checked':''}> active</label><label><input type="checkbox" id="wRep" ${w.rep?'checked':''}> repel</label>`;
+  p.appendChild(r);
+  r.querySelector('#wOn').onchange=e=>w.on=e.target.checked;
+  r.querySelector('#wRep').onchange=e=>w.rep=e.target.checked;
+  const a=document.createElement('div'); a.className='row'; a.innerHTML='<label>affects</label>';
+  MATS.forEach((m,i)=>{ const l=document.createElement('label'); l.style.flex='none';
+    l.innerHTML=`<input type="checkbox" ${w.aff[i]?'checked':''}><span class="sw" style="background:${m.color}"></span>`;
+    l.querySelector('input').onchange=e=>w.aff[i]=e.target.checked; a.appendChild(l); });
+  p.appendChild(a);
+  const del=document.createElement('button'); del.textContent='Delete well';
+  del.onclick=()=>{ S.wells=S.wells.filter(x=>x!==w); selected=null; refreshWellPanel(); };
+  p.appendChild(del);
+}
+
+// ───────────────────────── Boot ─────────────────────────
+addEventListener('resize',resize);
+resize(); buildUI();
+spawnMixed('ring');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

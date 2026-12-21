@@ -1,0 +1,32 @@
+Game mechanics.
+
+Material spawn regularly around a repellor and scatters.
+Collectors will only collect material over a minimum size
+clicking, touching the field of play creates a strong gravity force at that point. left click is a pull, right click a repel. 
+ Repel uses energy, which is granted by the collectors.
+
+Once a level of energy is reached a super spawn can be selected that will generate a lot of material at once.
+
+Objective of the game is the coellesce the material and collect it, guiding it using gravity.
+
+Obsticles are present, 
+hard boundaries
+attractors
+repellors
+consumers - attract and destroy, if small enough
+
+
+when a collector collects, it powers up an energy bar.
+
+many different materials with widely differ properties to ensure chaos.
+
+different levels have different amounts/ratios of materials, some rare, others common. They each provide different levels of energy when collected.
+
+Difficulty and progression is based on a the mix of materials and spawn ratios, and field of play layouts.
+
+level design will be key, something to figure out later.
+
+Aggregation feedback: as materials aggregate they gain mass and attract more strongly (pull between bodies scales with mass, a = G*M/r^2).
+Bigger clumps pull in nearby material, so growth snowballs. This ties into the minimum collector size, and into consumers (a clump can grow too big to be destroyed).
+Keep the pair pull short-range so the wells still govern large-scale orbits. May need a cap or softening to stop runaway growth.
+

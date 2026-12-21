@@ -1,0 +1,48 @@
+Here is how [sandbox.html](sandbox.html) currently behaves. I read the code and didn't run it. The design ideas in [notes.txt](notes.txt) (spawners, minimum collector size, click-to-create gravity, obstacles) are not in the sandbox yet.
+
+**Simulation**
+- Bodies move under a fixed 1/120 s step using velocity Verlet, so runs are deterministic.
+- A speed slider scales how fast the sim runs. It doesn't change the step.
+- There is optional light linear damping, and the gravity softening is adjustable.
+- The screen edges are hard walls. Bodies reflect off them, scaled by a "wall bounce" slider.
+
+**Gravity wells**
+- Each well pulls with `GM / r²`, softened so forces stay finite near the centre.
+- Wells can be switched on or off, set to repel, and set to affect only chosen materials.
+- Each material has a coupling multiplier. Copper is 1.00, Ice 0.95 and Slag 1.10. Bodies in the same orbit therefore precess at different rates and separate into bands.
+- There is a shared "gravity boundary" radius around every well. Beyond it, gravity is multiplied by a boost, either as a hard step or a smooth transition.
+- Starting scene: two wells, a strong one at 42% across and a weaker one at 78%.
+
+**Materials**
+- Copper, Ice and Slag each have mass, coupling, restitution and a "merges with same" flag.
+- A body's radius grows with the square root of its mass.
+
+**Pair interactions**
+- A 3×3 matrix sets each pair to attract, repel or neutral. Click a cell to cycle it.
+- The force is short-range and fades linearly to zero at the pair range. Its strength and range are sliders.
+- Defaults: Copper and Ice repel each other, Ice and Slag attract, and Copper and Slag are neutral.
+- When two bodies overlap and the force doesn't separate them, the result depends on their materials:
+  - **Same material, merge on:** they coalesce. Mass adds, momentum is conserved, the position becomes the mass-weighted centre, and the radius is recomputed.
+  - **Different materials:** they bounce, using the lower of the two restitutions.
+
+**Collectors**
+- There is one collector per material, stacked on the right edge.
+- Each collector pulls only its own material. The pull is short-range and fades linearly to zero at its reach.
+- Inside that reach there is also drag, so orbits decay and bodies settle.
+- Any matching body that enters the collector's core radius is removed and adds its mass to that material's score.
+- There is no minimum-size rule yet, and bodies of the wrong material just pass through.
+
+**Player interaction**
+- Dragging a well or a collector moves it.
+- Mouse wheel over a well changes its strength.
+- Double-click on empty space adds a well.
+- Delete removes the selected well.
+- Dragging on empty space, or right-dragging, slingshots a body of the chosen material. The drag distance sets the launch speed.
+- While you drag, a dotted preview shows the predicted path for the chosen time. It runs the same simulation forward, including all the other bodies.
+- The "Mixed ring" and "Mixed blob" buttons spawn a mix of random materials around the first well. They all start at the same circular speed, as if coupling were 1.
+- There are also pause, step, reset and clear controls.
+
+**Display**
+- Bodies are glowing, colour-coded dots with short trails.
+- The field is shown as range rings, and the gravity boundary as a dashed circle.
+- A score panel shows counts in space, mass collected, elapsed time and merge count.
