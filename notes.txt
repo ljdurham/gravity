@@ -37,10 +37,11 @@ start with smaller material, just a few pixels, so it feels more like sand to st
 
 
 PRototype notes
+
+Level 0
 Pushing is basically pull but with a cost this isn't different enough
-Push could be much stronger and is useful to move material that are stuck on planets.
-Convert planets into black holes, and they consume material that are in a close orbit - they gradually reduce in size, like evaporation, acretion 
-double click to turn gravity off uses energy, turns off for 2 sec by Defaults
+    Push could be much stronger and is useful to move material that are stuck on planets. let make right click the push with disable gravity. cost 4 energy
+    double click still turns gravity off and uses energy, turns off for 2 sec by Defaults.
 
 Spawning could be more of an injector, with and fixed direction and speed. 
 The location of the spawner is part of the level design
