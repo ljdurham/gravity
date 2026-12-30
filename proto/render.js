@@ -138,6 +138,17 @@ function draw(ctx, cv, view, S, ui) {
   }
   ctx.globalCompositeOperation = 'source-over';
 
+  // mass readout on clumps with room for it (at least 8 px text on screen); ticks down as a black hole bites
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#05060d';
+  for (const b of S.bodies) {
+    const label = String(Math.round(b.m));
+    const size = Math.min(b.r * 1.2, b.r * 2.8 / label.length);     // fits inside the body
+    if (size * view.scale < 8) continue;
+    ctx.font = `bold ${size}px system-ui`;
+    ctx.fillText(label, b.x, b.y);
+  }
+  ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+
   // walls
   ctx.lineCap = 'round';
   for (const s of S.level.walls) {
