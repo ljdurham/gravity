@@ -25,6 +25,7 @@ function defaultParams() {
     wallRest: 0.7,       // wall restitution; a bounce uses min(wall, material)
     bndOn: false,        // far-field gravity boost: kept in code, off for this level
     bndR: 300, bndBoost: 3,
+    power: { duration: 1.0, cooldown: 3.0 },         // double-click: planets' gravity off for `duration`, then `cooldown` before it can fire again
     col: { K: 500, drag: 1.5, R: 110, core: 26 },   // collectors: pull at centre, drag, reach, core radius
     touch: {             // player's tool (spec 4.4)
       GM: 3e6, eps: 40, R: 260,
@@ -52,7 +53,8 @@ function createState(level, seed, params) {
     wells: level.wells,                          // fixed wells placed by the level (shared, so debug-panel edits survive restart)
     spawn: { next: level.spawner.interval },
     touch: { active: false, mode: 1, x: 0, y: 0, vx: 0, vy: 0, ramp: 0 },
-    input: { mode: 0, x: 0, y: 0 },              // set by the driver once per tick: mode 0 off, 1 pull, -1 push
+    power: { until: 0, ready: 0 },               // planet-off window ends at `until`; can fire again from `ready`
+    input: { mode: 0, x: 0, y: 0, power: false },            // set by the driver once per tick: mode 0 off, 1 pull, -1 push
     inputLog: [],                                // (tick, mode, x, y) on every change; with the seed this replays a run
     stats: { merges: 0, peak: 0, spawned: 0 },
     events: [],                                  // transient view events (collect bursts); the view drains it
@@ -71,6 +73,7 @@ function boundaryMul(P, r) { return P.bndOn ? (r >= P.bndR ? P.bndBoost : 1) : 1
 function accel(S) {
   const P = S.params, B = S.bodies, n = B.length, eps2 = P.soft * P.soft;
   const sp = S.level.spawner, T = S.touch, TP = P.touch;
+  const planetsOff = S.t < S.power.until;
   const touchOn = T.active && T.ramp > 0, TR2 = TP.R * TP.R, teps2 = TP.eps * TP.eps;
 
   for (let i = 0; i < n; i++) {
@@ -78,7 +81,7 @@ function accel(S) {
     let ax = 0, ay = 0;
     const c = mat.coup;
     // level wells (+1 attract / -1 repel), mass-independent
-    for (const w of S.wells) {
+    if (!planetsOff) for (const w of S.wells) {
       if (w.on === false || (w.aff && !w.aff[b.mat])) continue;
       const dx = w.x - b.x, dy = w.y - b.y, d2 = dx * dx + dy * dy + eps2;
       const s = (w.rep ? -1 : 1) * w.GM * c * boundaryMul(P, Math.sqrt(dx * dx + dy * dy)) / (d2 * Math.sqrt(d2));
@@ -258,6 +261,10 @@ function collect(S) {
 // ── one fixed step: velocity Verlet ──
 function step(S) {
   const P = S.params;
+  if (S.input.power) {                          // double-click: planets' gravity off (the spawner is not a planet)
+    S.input.power = false;
+    if (S.t >= S.power.ready) { S.power.until = S.t + P.power.duration; S.power.ready = S.power.until + P.power.cooldown; S.events.push({ kind: 'power', t: S.t }); }
+  }
   updateTouch(S);
   if (S.t >= S.spawn.next) { emit(S, S.level.spawner.batch); S.spawn.next += S.level.spawner.interval; }
   const B = S.bodies, h = DT;
@@ -275,7 +282,8 @@ function step(S) {
 }
 
 // driver helper: sample the pointer once per tick and log changes
-function setInput(S, mode, x, y) {
+function setInput(S, mode, x, y, power) {
+  if (power) { S.input.power = true; S.inputLog.push([S.tick, 'power']); }
   const I = S.input;
   if (I.mode !== mode || (mode !== 0 && (I.x !== x || I.y !== y))) {
     I.mode = mode; if (mode !== 0) { I.x = x; I.y = y; }

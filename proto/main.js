@@ -12,10 +12,11 @@ let S = createState(LEVEL, SEED, params);
 let running = true, acc = 0, speed = 1;
 const ui = { hover: null, mode: 1, trails: true, launch: null, launchMat: 0 };
 let live = { mode: 0, x: 0, y: 0, id: null };    // raw pointer, sampled into the sim once per tick
+let pendingPower = false, lastDown = null;          // double-click detection (view side); the sim only sees the resulting flag
 let frameMs = 0, stepMs = 0, fpsEma = 60;
 
 function syncPanel() { view.padR = document.getElementById('panel').classList.contains('hide') ? 0 : 300; }
-function restart() { S = createState(LEVEL, SEED, params); view.trails.clear(); view.floaters = []; acc = 0; live.mode = 0; }
+function restart() { S = createState(LEVEL, SEED, params); view.trails.clear(); view.floaters = []; pendingPower = false; lastDown = null; acc = 0; live.mode = 0; }
 function togglePlay() { running = !running; document.getElementById('bPause').textContent = running ? 'Pause' : 'Play'; }
 
 // ── loop ──
@@ -28,12 +29,13 @@ function frame(now) {
     acc += dt * speed;
     let guard = 0;
     while (acc >= DT && guard++ < 400) {
-      setInput(S, live.mode, live.x, live.y);    // one sample per tick, logged on change
+      setInput(S, live.mode, live.x, live.y, pendingPower);    // one sample per tick, logged on change
+      pendingPower = false;
       step(S); acc -= DT;
       if (S.tick % 3 === 0) GS.pushTrails(view, S);
     }
   }
-  for (const ev of S.events) view.floaters.push(ev);
+  for (const ev of S.events) if (ev.kind === 'collect') view.floaters.push(ev);
   S.events.length = 0;
   view.floaters = view.floaters.filter(f => S.t - f.t < 1);
   stepMs += ((performance.now() - t0) - stepMs) * 0.1;
@@ -52,6 +54,9 @@ cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId);
   const [x, y] = worldPos(e);
   if (e.shiftKey && e.pointerType === 'mouse') { live.id = e.pointerId; ui.launch = { sx: x, sy: y, cx: x, cy: y }; return; }
+  const now = performance.now();               // double click / double tap = planet-gravity power
+  if (running && lastDown && now - lastDown.t < 350 && lastDown.type === e.pointerType && Math.hypot(x - lastDown.x, y - lastDown.y) < 60) { pendingPower = true; lastDown = null; }
+  else lastDown = { t: now, x, y, type: e.pointerType };
   live = { mode: modeFor(e), x, y, id: e.pointerId };
 });
 cv.addEventListener('pointermove', e => {
@@ -91,6 +96,7 @@ function updateHud() {
   hud.innerHTML =
     params.mats.map((m, i) => `<div><span class="sw" style="background:${m.color}"></span>${m.name}: ${counts[i]} loose · <b>${S.collected[i].mass.toFixed(1)}</b> collected (${S.collected[i].count})</div>`).join('') +
     `<div${clutter}>bodies <b>${n}</b> <span class="dim">(peak ${S.stats.peak}, clutter cap 120 not enforced yet)</span></div>` +
+    `<div style="color:${S.t < S.power.until ? '#ffd25a' : S.t < S.power.ready ? '#7b84ad' : '#8fe0a0'}">double-click: ${S.t < S.power.until ? 'planets OFF ' + (S.power.until - S.t).toFixed(1) + 's' : S.t < S.power.ready ? 'recharging ' + (S.power.ready - S.t).toFixed(1) + 's' : 'ready'}</div>` +
     `<div class="dim">t ${S.t.toFixed(1)}s · merges ${S.stats.merges} · ${fpsEma.toFixed(0)} fps · sim ${stepMs.toFixed(2)} ms/frame</div>`;
 }
 
@@ -127,6 +133,9 @@ function buildPanel() {
   slider(d, 'jitter', 0, 100, 5, () => sp.jitter, v => sp.jitter = v, v => v);
   d = section('Planets (fixed wells)');
   LEVEL.wells.forEach(w => slider(d, w.name || 'well', 0, 8e6, 1e5, () => w.GM, v => w.GM = v, v => (v / 1e6).toFixed(1) + 'M'));
+  d = section('Double-click power');
+  slider(d, 'planets off', 0.2, 4, 0.1, () => params.power.duration, v => params.power.duration = v, v => v.toFixed(1) + 's');
+  slider(d, 'cooldown', 0, 10, 0.5, () => params.power.cooldown, v => params.power.cooldown = v, v => v.toFixed(1) + 's');
   d = section('Collectors');
   const C = params.col;
   slider(d, 'pull', 0, 2000, 50, () => C.K, v => C.K = v, v => v);
@@ -173,5 +182,5 @@ if (innerWidth < 900) document.getElementById('panel').classList.add('hide');
 syncPanel();
 requestAnimationFrame(frame);
 
-window.GSDebug = { get S() { return S; }, params, restart };   // console access for tuning
+window.GSDebug = { get S() { return S; }, get pendingPower() { return pendingPower; }, params, restart };   // console access for tuning
 })();

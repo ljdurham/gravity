@@ -1,6 +1,7 @@
 'use strict';
 // View layer: canvas drawing only. Reads sim state, never writes it. Trails live here, keyed by body id.
 (function (root) {
+const TAU = Math.PI * 2;
 const hexA = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${a})`; };
 
 function glow(ctx, x, y, r, col, a) {
@@ -79,15 +80,19 @@ function draw(ctx, cv, view, S, ui) {
   ctx.strokeStyle = 'rgba(255,90,106,.12)'; ctx.lineWidth = 1;
   for (let k = 1; k <= 4; k++) { ctx.beginPath(); ctx.arc(sp.x, sp.y, k * 55, 0, 7); ctx.stroke(); }
 
-  // planets: fixed wells, sized by strength
+  // planets: fixed wells, sized by strength; faded with a countdown arc while their gravity is switched off
+  const offLeft = Math.max(0, S.power.until - S.t), off = offLeft > 0, fade = off ? .25 : 1;
   for (const w of S.wells) {
     const col = w.rep ? '#ff5a6a' : '#7fb0ff', size = 9 + 7 * Math.sqrt(w.GM / 1e6);
     ctx.strokeStyle = hexA(col, .10); ctx.lineWidth = 1;
     for (let k = 1; k <= 5; k++) { ctx.beginPath(); ctx.arc(w.x, w.y, k * 55, 0, 7); ctx.stroke(); }
+    ctx.globalAlpha = fade;
     ctx.globalCompositeOperation = 'lighter'; glow(ctx, w.x, w.y, size * 3.2, col, .45); ctx.globalCompositeOperation = 'source-over';
     const g = ctx.createRadialGradient(w.x - size * .3, w.y - size * .3, size * .1, w.x, w.y, size);
     g.addColorStop(0, '#dfeaff'); g.addColorStop(1, '#3a5fa8');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(w.x, w.y, size, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1;
+    if (off) { ctx.strokeStyle = '#ffd25a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(w.x, w.y, size + 8, -Math.PI / 2, -Math.PI / 2 + TAU * offLeft / P.power.duration); ctx.stroke(); }
     if (w.name) { ctx.fillStyle = hexA(col, .6); ctx.font = '12px system-ui'; ctx.textAlign = 'center';
       ctx.fillText((w.GM / 1e6).toFixed(1) + 'M', w.x, w.y + size + 16); ctx.textAlign = 'start'; }
   }
