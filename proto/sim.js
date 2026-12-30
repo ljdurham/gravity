@@ -6,8 +6,6 @@
 const DT = 1 / 120;
 const TAU = Math.PI * 2;
 
-const radiusOf = m => 3.2 * Math.sqrt(m) + 1.5;
-
 // ── seeded RNG (mulberry32), state kept in S.rng so the state can be cloned ──
 function rand(S) {
   let a = (S.rng = (S.rng + 0x6D2B79F5) | 0);
@@ -23,8 +21,15 @@ function defaultParams() {
     pairK: 500, pairR: 60,
     aggK: 4000, aggR: 90, aggSame: true,
     wallRest: 0.7,       // wall restitution; a bounce uses min(wall, material)
-    bndOn: false,        // far-field gravity boost: kept in code, off for this level
-    bndR: 300, bndBoost: 3,
+    // Black holes (every attracting level well). horizon = size * sqrt(GM / 1e6). Touching it costs a body the
+    // full `bite` fraction of its mass. Outside it are `rings` proximity rings reaching to zone * horizon, each
+    // costing an equal step less (3 rings: 3/4, 2/4, 1/4 of the bite). One bite per `interval` seconds; going
+    // deeper in that time only tops up the difference. A body with fewer than `minMerges` merges behind it is
+    // untouched by the rings and swallowed whole on contact.
+    hole: { size: 10, bite: 0.25, minMerges: 4, interval: 1.0, zone: 4, rings: 3 },
+    // Size comes from merge history, not mass: every spawned body is a grain, and a merge gives
+    // min(max, bigger + grow * smaller). `stick` is extra contact reach between same-material bodies.
+    grain: { r: 2, grow: 0.5, max: 16, stick: 2.5 },
     power: { duration: 1.0, cooldown: 3.0 },         // double-click: planets' gravity off for `duration`, then `cooldown` before it can fire again
     col: { K: 500, drag: 1.5, R: 110, core: 26 },   // collectors: pull at centre, drag, reach, core radius
     touch: {             // player's tool (spec 4.4)
@@ -56,7 +61,7 @@ function createState(level, seed, params) {
     power: { until: 0, ready: 0 },               // planet-off window ends at `until`; can fire again from `ready`
     input: { mode: 0, x: 0, y: 0, power: false },            // set by the driver once per tick: mode 0 off, 1 pull, -1 push
     inputLog: [],                                // (tick, mode, x, y) on every change; with the seed this replays a run
-    stats: { merges: 0, peak: 0, spawned: 0 },
+    stats: { merges: 0, peak: 0, spawned: 0, swallowed: 0, bites: 0, lostMass: 0 },
     events: [],                                  // transient view events (collect bursts); the view drains it
     collected: P.mats.map(() => ({ mass: 0, count: 0, flash: 0 })),   // per material, filled by collectors
   };
@@ -64,10 +69,8 @@ function createState(level, seed, params) {
 
 function mkBody(S, x, y, vx, vy, mat, mass) {
   const m = mass != null ? mass : S.params.mats[mat].mass;
-  return { id: S.nextId++, x, y, vx, vy, ax: 0, ay: 0, px: 0, py: 0, m, mat, r: radiusOf(m) };
+  return { id: S.nextId++, x, y, vx, vy, ax: 0, ay: 0, px: 0, py: 0, n: 1, taken: 0, m, mat, r: S.params.grain.r };
 }
-
-function boundaryMul(P, r) { return P.bndOn ? (r >= P.bndR ? P.bndBoost : 1) : 1; }
 
 // ── forces: everything is an acceleration, summed in one pass ──
 function accel(S) {
@@ -84,12 +87,12 @@ function accel(S) {
     if (!planetsOff) for (const w of S.wells) {
       if (w.on === false || (w.aff && !w.aff[b.mat])) continue;
       const dx = w.x - b.x, dy = w.y - b.y, d2 = dx * dx + dy * dy + eps2;
-      const s = (w.rep ? -1 : 1) * w.GM * c * boundaryMul(P, Math.sqrt(dx * dx + dy * dy)) / (d2 * Math.sqrt(d2));
+      const s = (w.rep ? -1 : 1) * w.GM * c / (d2 * Math.sqrt(d2));
       ax += s * dx; ay += s * dy;
     }
     {   // the spawner is a repelling well
       const dx = sp.x - b.x, dy = sp.y - b.y, d2 = dx * dx + dy * dy + eps2;
-      const s = -sp.GM * c * boundaryMul(P, Math.sqrt(dx * dx + dy * dy)) / (d2 * Math.sqrt(d2));
+      const s = -sp.GM * c / (d2 * Math.sqrt(d2));
       ax += s * dx; ay += s * dy;
     }
     // collectors: pull + drag their own material (only bodies at or above minMass), short range, linear falloff
@@ -173,6 +176,7 @@ function pickMat(S) {
 function emit(S, count) {
   const sp = S.level.spawner;
   for (let i = 0; i < count; i++) {                // fixed RNG call order: mat, angle, speed
+    if (S.bodies.length >= sp.maxBodies) return;  // keeps the O(n^2) passes affordable
     const mat = pickMat(S);
     const ang = rand(S) * TAU;
     const spd = sp.eject + (2 * rand(S) - 1) * sp.jitter;
@@ -188,12 +192,14 @@ function collide(S) {
   for (let i = 0; i < B.length; i++) { const a = B[i]; if (dead.has(a)) continue;
     for (let j = i + 1; j < B.length; j++) { const b = B[j]; if (dead.has(b)) continue;
       const dx = b.x - a.x, dy = b.y - a.y, rr = a.r + b.r, d2 = dx * dx + dy * dy;
-      if (d2 >= rr * rr) continue;
-      if (a.mat === b.mat && P.mats[a.mat].merge) {
+      const joins = a.mat === b.mat && P.mats[a.mat].merge;
+      const reach = joins ? rr + P.grain.stick : rr;
+      if (d2 >= reach * reach) continue;
+      if (joins) {
         const m = a.m + b.m;
         a.vx = (a.m * a.vx + b.m * b.vx) / m; a.vy = (a.m * a.vy + b.m * b.vy) / m;
         a.x = (a.m * a.x + b.m * b.x) / m;   a.y = (a.m * a.y + b.m * b.y) / m;
-        a.m = m; a.r = radiusOf(m);
+        a.m = m; a.n += b.n; a.r = Math.min(P.grain.max, Math.max(a.r, b.r) + P.grain.grow * Math.min(a.r, b.r));
         a.merged = 12;                              // ticks; the view uses this for a flash
         dead.add(b); S.stats.merges++;
       } else {
@@ -240,6 +246,37 @@ function walls(S) {
   }
 }
 
+// ── black holes: attrition by proximity. Paused while the planet-off power has their gravity switched off ──
+const horizonOf = (P, w) => P.hole.size * Math.sqrt(w.GM / 1e6);
+// outer radius of ring i (1 = innermost, H.rings = outermost)
+const ringOf = (P, w, i) => horizonOf(P, w) * (1 + (P.hole.zone - 1) * i / P.hole.rings);
+function consume(S) {
+  if (S.t < S.power.until) return;
+  const P = S.params, H = P.hole;
+  let any = false;
+  for (const b of S.bodies) {
+    let depth = 0;                                   // 0 clear, 1..rings outer to inner, rings + 1 contact
+    for (const w of S.wells) {
+      if (w.rep || w.on === false || (w.aff && !w.aff[b.mat])) continue;
+      const dx = b.x - w.x, dy = b.y - w.y, gap = Math.sqrt(dx * dx + dy * dy) - b.r;   // to the body's near edge
+      if (gap < horizonOf(P, w)) { depth = H.rings + 1; break; }
+      for (let i = 1; i <= H.rings; i++) if (gap < ringOf(P, w, i)) { depth = Math.max(depth, H.rings + 1 - i); break; }
+    }
+    if (!depth) continue;
+    const frac = H.bite * depth / (H.rings + 1), prev = b.bitten ? b.taken : 0;
+    if (frac <= prev) continue;                      // already paid this much: time to get it clear
+    if (b.n - 1 < H.minMerges) {                     // n grains = n - 1 merges
+      if (depth > H.rings) { b.dead = true; any = true; S.stats.swallowed++; S.stats.lostMass += b.m; }
+      continue;
+    }
+    const keep = (1 - frac) / (1 - prev), lost = b.m * (1 - keep);
+    b.m -= lost; b.n *= keep; b.r = Math.max(P.grain.r, b.r * keep);
+    b.taken = frac; b.bitten = Math.round(H.interval / DT);
+    S.stats.bites++; S.stats.lostMass += lost;
+  }
+  if (any) S.bodies = S.bodies.filter(b => !b.dead);
+}
+
 // ── collectors: a body whose centre enters the core of its own material's collector is removed ──
 function collect(S) {
   const core2 = S.params.col.core * S.params.col.core;
@@ -272,9 +309,10 @@ function step(S) {
   for (const b of B) { b.x += b.vx * h + 0.5 * b.ax * h * h; b.y += b.vy * h + 0.5 * b.ay * h * h; b.px = b.ax; b.py = b.ay; }
   accel(S);
   const damp = 1 - P.damp * h;
-  for (const b of B) { b.vx = (b.vx + 0.5 * (b.px + b.ax) * h) * damp; b.vy = (b.vy + 0.5 * (b.py + b.ay) * h) * damp; if (b.merged) b.merged--; }
+  for (const b of B) { b.vx = (b.vx + 0.5 * (b.px + b.ax) * h) * damp; b.vy = (b.vy + 0.5 * (b.py + b.ay) * h) * damp; if (b.merged) b.merged--; if (b.bitten) b.bitten--; }
   collide(S);
   walls(S);
+  consume(S);
   collect(S);
   for (const c of S.collected) if (c.flash) c.flash--;
   S.t += h; S.tick++;
@@ -291,5 +329,5 @@ function setInput(S, mode, x, y, power) {
   }
 }
 
-root.GS = Object.assign(root.GS || {}, { DT, radiusOf, rand, defaultParams, createState, mkBody, step, emit, setInput });
+root.GS = Object.assign(root.GS || {}, { DT, horizonOf, ringOf, rand, defaultParams, createState, mkBody, step, emit, setInput });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -7,7 +7,7 @@ const LEVEL1 = {
   name: 'Level 1',
   world: { w: 1600, h: 900 },
   mix: [0.50, 0.35, 0.15],                       // Copper, Ice, Slag spawn share
-  spawner: { x: 800, y: 400, GM: 6e5, interval: 1.5, batch: 3, emitR: 24, eject: 60, jitter: 20, warn: 0.3 },
+  spawner: { x: 800, y: 400, GM: 6e5, interval: 0.5, batch: 8, maxBodies: 400, emitR: 24, eject: 60, jitter: 20, warn: 0.3 },
   wells: [                                       // fixed planets (attractors): GM sets the mass; repellor / consumer: milestone 3
     { name: 'Big',    x: 420,  y: 470, GM: 3.0e6 },   // spec's attractor: gathering basin
     { name: 'Medium', x: 1060, y: 600, GM: 1.5e6 },   // guards the mouth of the Ice pocket

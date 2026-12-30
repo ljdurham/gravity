@@ -35,7 +35,7 @@ function pushTrails(view, S) {
   for (const b of S.bodies) {
     live.add(b.id);
     let t = view.trails.get(b.id); if (!t) { t = []; view.trails.set(b.id, t); }
-    t.push(b.x, b.y); if (t.length > 56) t.splice(0, 2);
+    t.push(b.x, b.y); if (t.length > 24) t.splice(0, 2);
   }
   if (view.trails.size > live.size + 40) for (const id of view.trails.keys()) if (!live.has(id)) view.trails.delete(id);
 }
@@ -80,21 +80,37 @@ function draw(ctx, cv, view, S, ui) {
   ctx.strokeStyle = 'rgba(255,90,106,.12)'; ctx.lineWidth = 1;
   for (let k = 1; k <= 4; k++) { ctx.beginPath(); ctx.arc(sp.x, sp.y, k * 55, 0, 7); ctx.stroke(); }
 
-  // planets: fixed wells, sized by strength; faded with a countdown arc while their gravity is switched off
+  // black holes (attracting wells): spinning disc, dark horizon. Faded while switched off.
+  // Repelling wells keep a plain red orb.
   const offLeft = Math.max(0, S.power.until - S.t), off = offLeft > 0, fade = off ? .25 : 1;
   for (const w of S.wells) {
-    const col = w.rep ? '#ff5a6a' : '#7fb0ff', size = 9 + 7 * Math.sqrt(w.GM / 1e6);
+    const col = w.rep ? '#ff5a6a' : '#7fb0ff', size = w.rep ? 9 + 7 * Math.sqrt(w.GM / 1e6) : GS.horizonOf(P, w);
     ctx.strokeStyle = hexA(col, .10); ctx.lineWidth = 1;
     for (let k = 1; k <= 5; k++) { ctx.beginPath(); ctx.arc(w.x, w.y, k * 55, 0, 7); ctx.stroke(); }
     ctx.globalAlpha = fade;
-    ctx.globalCompositeOperation = 'lighter'; glow(ctx, w.x, w.y, size * 3.2, col, .45); ctx.globalCompositeOperation = 'source-over';
-    const g = ctx.createRadialGradient(w.x - size * .3, w.y - size * .3, size * .1, w.x, w.y, size);
-    g.addColorStop(0, '#dfeaff'); g.addColorStop(1, '#3a5fa8');
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(w.x, w.y, size, 0, 7); ctx.fill();
+    ctx.globalCompositeOperation = 'lighter';
+    if (w.rep) glow(ctx, w.x, w.y, size * 3.2, col, .45);
+    else {
+      glow(ctx, w.x, w.y, size * P.hole.zone, '#ff8a3c', .16);
+      for (let i = 1; i <= P.hole.rings; i++) {        // proximity rings: brighter = bigger bite
+        ctx.strokeStyle = hexA('#ff8a3c', .5 * (P.hole.rings + 1 - i) / P.hole.rings); ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(w.x, w.y, GS.ringOf(P, w, i), 0, 7); ctx.stroke();
+      }
+      for (let k = 0; k < 3; k++) {                    // disc streaks
+        const rr = size * (1.25 + .35 * k), a0 = S.t * (3 - .8 * k) + k * 2.1;
+        ctx.strokeStyle = hexA('#ffb060', .7 - .18 * k); ctx.lineWidth = 3 - .7 * k;
+        ctx.beginPath(); ctx.arc(w.x, w.y, rr, a0, a0 + 4.2); ctx.stroke();
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = w.rep ? col : '#000'; ctx.beginPath(); ctx.arc(w.x, w.y, size, 0, 7); ctx.fill();
+    if (!w.rep) {
+      ctx.strokeStyle = '#ffd9a0'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
     ctx.globalAlpha = 1;
     if (off) { ctx.strokeStyle = '#ffd25a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(w.x, w.y, size + 8, -Math.PI / 2, -Math.PI / 2 + TAU * offLeft / P.power.duration); ctx.stroke(); }
     if (w.name) { ctx.fillStyle = hexA(col, .6); ctx.font = '12px system-ui'; ctx.textAlign = 'center';
-      ctx.fillText((w.GM / 1e6).toFixed(1) + 'M', w.x, w.y + size + 16); ctx.textAlign = 'start'; }
+      ctx.fillText((w.GM / 1e6).toFixed(1) + 'M', w.x, w.y + size * 2.2 + 16); ctx.textAlign = 'start'; }
   }
 
   // touch reach ring (hover for mouse, active while held)
@@ -116,8 +132,9 @@ function draw(ctx, cv, view, S, ui) {
       for (let i = 2; i < tr.length; i += 2) ctx.lineTo(tr[i], tr[i + 1]);
       ctx.stroke();
     }
-    glow(ctx, b.x, b.y, b.r * 3, col, .35 + (b.merged ? .4 * b.merged / 12 : 0));
+    if (b.r > 4 || b.merged) glow(ctx, b.x, b.y, b.r * 3, col, .35 + (b.merged ? .4 * b.merged / 12 : 0));
     ctx.fillStyle = col; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
+    if (b.bitten) { ctx.strokeStyle = hexA('#ffbe78', b.bitten * GS.DT / P.hole.interval * b.taken / P.hole.bite); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 1.5, 0, 7); ctx.stroke(); }
   }
   ctx.globalCompositeOperation = 'source-over';
 

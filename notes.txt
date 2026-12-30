@@ -49,7 +49,6 @@ clicking a spawn button pushed the next material,
 user may wait until similar material is in range so they clump.
 
 
-
 Later:
 
 Introduce an anti matter, that will repel other materials strongly, but on collision then both are destroyed. 

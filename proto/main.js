@@ -92,12 +92,12 @@ addEventListener('resize', () => GS.fit(view, cv));
 const hud = document.getElementById('hud');
 function updateHud() {
   const n = S.bodies.length, counts = params.mats.map((_, i) => S.bodies.filter(b => b.mat === i).length);
-  const clutter = n > 120 ? ' style="color:#ff6a7a"' : '';
+  const full = n >= LEVEL.spawner.maxBodies ? ' style="color:#ff6a7a"' : '';
   hud.innerHTML =
     params.mats.map((m, i) => `<div><span class="sw" style="background:${m.color}"></span>${m.name}: ${counts[i]} loose · <b>${S.collected[i].mass.toFixed(1)}</b> collected (${S.collected[i].count})</div>`).join('') +
-    `<div${clutter}>bodies <b>${n}</b> <span class="dim">(peak ${S.stats.peak}, clutter cap 120 not enforced yet)</span></div>` +
-    `<div style="color:${S.t < S.power.until ? '#ffd25a' : S.t < S.power.ready ? '#7b84ad' : '#8fe0a0'}">double-click: ${S.t < S.power.until ? 'planets OFF ' + (S.power.until - S.t).toFixed(1) + 's' : S.t < S.power.ready ? 'recharging ' + (S.power.ready - S.t).toFixed(1) + 's' : 'ready'}</div>` +
-    `<div class="dim">t ${S.t.toFixed(1)}s · merges ${S.stats.merges} · ${fpsEma.toFixed(0)} fps · sim ${stepMs.toFixed(2)} ms/frame</div>`;
+    `<div${full}>bodies <b>${n}</b> <span class="dim">(peak ${S.stats.peak}, spawner pauses at ${LEVEL.spawner.maxBodies})</span></div>` +
+    `<div style="color:${S.t < S.power.until ? '#ffd25a' : S.t < S.power.ready ? '#7b84ad' : '#8fe0a0'}">double-click: ${S.t < S.power.until ? 'black holes OFF ' + (S.power.until - S.t).toFixed(1) + 's' : S.t < S.power.ready ? 'recharging ' + (S.power.ready - S.t).toFixed(1) + 's' : 'ready'}</div>` +
+    `<div class="dim">t ${S.t.toFixed(1)}s · merges ${S.stats.merges} · swallowed ${S.stats.swallowed} · hits ${S.stats.bites} · ${fpsEma.toFixed(0)} fps · sim ${stepMs.toFixed(2)} ms/frame</div>`;
 }
 
 // ── debug panel ──
@@ -128,13 +128,27 @@ function buildPanel() {
   d = section('Spawner');
   slider(d, 'repel GM', 0, 2e6, 5e4, () => sp.GM, v => sp.GM = v, v => (v / 1e6).toFixed(2) + 'M');
   slider(d, 'interval', 0.2, 4, 0.1, () => sp.interval, v => sp.interval = v, v => v.toFixed(1) + 's');
-  slider(d, 'batch', 1, 10, 1, () => sp.batch, v => sp.batch = v, v => v);
+  slider(d, 'batch', 1, 30, 1, () => sp.batch, v => sp.batch = v, v => v);
   slider(d, 'eject speed', 0, 200, 5, () => sp.eject, v => sp.eject = v, v => v);
   slider(d, 'jitter', 0, 100, 5, () => sp.jitter, v => sp.jitter = v, v => v);
-  d = section('Planets (fixed wells)');
+  slider(d, 'max bodies', 50, 800, 50, () => sp.maxBodies, v => sp.maxBodies = v, v => v);
+  d = section('Grains (size from merges)');
+  const G = params.grain;
+  slider(d, 'grain radius', 1, 6, 0.5, () => G.r, v => G.r = v, v => v.toFixed(1));
+  slider(d, 'growth per merge', 0.1, 1, 0.05, () => G.grow, v => G.grow = v);
+  slider(d, 'max radius', 6, 40, 1, () => G.max, v => G.max = v, v => v);
+  slider(d, 'stickiness', 0, 8, 0.5, () => G.stick, v => G.stick = v, v => v.toFixed(1));
+  d = section('Black holes');
+  const H = params.hole;
+  slider(d, 'horizon size', 4, 30, 1, () => H.size, v => H.size = v, v => v);
+  slider(d, 'mass per hit', 0.05, 0.9, 0.05, () => H.bite, v => H.bite = v, v => Math.round(v * 100) + '%');
+  slider(d, 'ring reach', 1.5, 8, 0.5, () => H.zone, v => H.zone = v, v => '×' + v.toFixed(1));
+  slider(d, 'rings', 1, 6, 1, () => H.rings, v => H.rings = v, v => v);
+  slider(d, 'safe from merges', 0, 20, 1, () => H.minMerges, v => H.minMerges = v, v => v);
+  slider(d, 'time between hits', 0.1, 4, 0.1, () => H.interval, v => H.interval = v, v => v.toFixed(1) + 's');
   LEVEL.wells.forEach(w => slider(d, w.name || 'well', 0, 8e6, 1e5, () => w.GM, v => w.GM = v, v => (v / 1e6).toFixed(1) + 'M'));
   d = section('Double-click power');
-  slider(d, 'planets off', 0.2, 4, 0.1, () => params.power.duration, v => params.power.duration = v, v => v.toFixed(1) + 's');
+  slider(d, 'holes off', 0.2, 4, 0.1, () => params.power.duration, v => params.power.duration = v, v => v.toFixed(1) + 's');
   slider(d, 'cooldown', 0, 10, 0.5, () => params.power.cooldown, v => params.power.cooldown = v, v => v.toFixed(1) + 's');
   d = section('Collectors');
   const C = params.col;

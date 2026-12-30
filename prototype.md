@@ -66,14 +66,14 @@ Carried over from the sandbox unchanged:
 - A fixed step of 1/120 s with velocity Verlet, so runs are deterministic. The speed control changes how many steps run per frame, never the step itself.
 - Every force is an acceleration, summed in one `accel()` pass. Well and zone forces don't depend on a body's own mass, so a big clump falls exactly like a small one. Pair forces are divided by mass, so heavy bodies resist being shoved.
 - Wells: `a = s * GM * coupling * r_vec / (r^2 + eps^2)^1.5`. Here `s` is +1 to attract and −1 to repel, and the softening `eps` is 12.
-- Body radius: `3.2 * sqrt(m) + 1.5`.
+- Body radius comes from merge history, not mass. Every spawned body is a grain of radius 2, and a merge gives `min(16, bigger + 0.5 * smaller)`. Same-material bodies also merge when within 2.5 units of touching.
 - A seeded random number generator (mulberry32) for anything random.
 
 Changes:
 
 - **Fixed world [new].** The world is 1600 × 900 units, scaled to fit the window. The sandbox sizes the field to the window, so the same layout plays differently on different screens.
 - **Wall bounce by material [new].** A wall bounce uses the lower of the wall's restitution and the material's, which is the rule bodies already use with each other. Ice banks off walls and Slag sticks to them. Wall restitution is 0.7 (the sandbox uses 0.9), so the field calms down rather than playing like pinball.
-- **Gravity boundary off.** The sandbox's far-field boost multiplies a well's gravity by 3 beyond 300 units from it. It stays in the code but is off for this level, because the walls already contain the field. Try it if material collects in the corners, away from the attractor.
+- **No gravity boundary.** The sandbox's far-field boost is removed. Planets and repellors follow the same inverse-square law at every distance.
 
 ### 4.2 Materials
 
@@ -109,7 +109,8 @@ The repellor then speeds the bodies up and they scatter. With the values below, 
 | Parameter | Start |
 |---|---|
 | Repel strength (GM) | 6e5 |
-| Interval and batch | 1.5 s, 3 bodies (2 bodies/s) |
+| Interval and batch | 0.5 s, 8 grains (16 grains/s) |
+| Body limit | 400; the spawner pauses there |
 | Emit radius | 24 |
 | Eject speed | 60 ± 20 units/s |
 
@@ -220,6 +221,8 @@ Energy is the only currency, so every push delays the next super spawn.
 **Attractors.** These are fixed wells that pull (the sandbox's wells), placed by the level rather than the player. The sandbox's "affects" flags can limit an attractor to certain materials. Material that reaches an attractor tends to settle into orbit. So an attractor is both a gathering spot and a trap that material has to be pulled out of. It also works as a slingshot. Over time, a mixed orbit separates into bands, because each material couples slightly differently (differential precession, from CLAUDE.md).
 
 **Repellors.** These are fixed wells that push (the sandbox's repel flag). They act as soft walls: fast material is deflected, but slow material can be towed past with pull. The spawner is also a repellor.
+
+**Black holes.** The level's attractors are black holes. A body touching the event horizon (`10 * sqrt(GM / 1e6)`) loses 25% of its mass and size. Three proximity rings at 2, 3 and 4 horizon radii cost 18.75%, 12.5% and 6.25%. A body pays at most once a second, and diving deeper within that second only tops up the difference, so one dive costs 25% in total. A clump with fewer than 4 merges behind it is unaffected by the rings and swallowed whole on contact. The planet-off power pauses all of this.
 
 **Consumers [new rules].** A consumer pulls every material, like an attractor. When a body touches its core:
 

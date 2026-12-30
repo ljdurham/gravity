@@ -67,7 +67,16 @@ Preferred win condition style: "all material ends up in the correct collector", 
   - Well forces cost O(bodies × wells), which is cheap.
   - Pairwise material interactions are O(n²). That is fine up to a few hundred bodies on mobile. Beyond that, use a uniform spatial grid, since the interactions are short-range anyway.
   - Optionally add a softening term (`r² + ε²`) to avoid singularities near wells.
-- **Merging:** combine mass, conserve momentum (`v = (m1·v1 + m2·v2) / (m1 + m2)`), and recompute radius from mass.
+- **Merging:** combine mass, conserve momentum (`v = (m1·v1 + m2·v2) / (m1 + m2)`), and grow the radius per merge. Size is deliberately not tied to mass, so sand-sized grains build visible clumps quickly (the prototype uses `min(max, bigger + grow × smaller)`).
+
+## Running and testing the prototype
+
+The playable prototype is [prototype.html](prototype.html) (code in `proto/`). Open it in a browser; there is no build step. It needs Node.js only for the tools below, and no packages.
+
+- `node tools/headless.js [seconds] [seed]`: runs the sim with no input, reports body count, clump sizes, collections and step cost, and checks determinism. Run it after any sim or tuning change.
+- `node tools/screenshot.js [seconds] [out.png]`: lets the game run in headless Edge, saves a screenshot and reports page errors. Use it to check visual changes.
+
+Python is not installed.
 
 ## Design risks to keep in mind
 
