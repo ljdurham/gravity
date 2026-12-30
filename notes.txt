@@ -30,3 +30,31 @@ Aggregation feedback: as materials aggregate they gain mass and attract more str
 Bigger clumps pull in nearby material, so growth snowballs. This ties into the minimum collector size, and into consumers (a clump can grow too big to be destroyed).
 Keep the pair pull short-range so the wells still govern large-scale orbits. May need a cap or softening to stop runaway growth.
 
+
+Simplify the engine.
+planets and repellors have consistent gravity with distance, there is no range adjustment to attraction force.
+start with smaller material, just a few pixels, so it feels more like sand to start with. growth isnt linear or related to mass though, this will take too long
+
+
+PRototype notes
+Pushing is basically pull but with a cost this isn't different enough
+Push could be much stronger and is useful to move material that are stuck on planets.
+Convert planets into black holes, and they consume material that are in a close orbit - they gradually reduce in size, like evaporation, acretion 
+double click to turn gravity off uses energy, turns off for 2 sec by Defaults
+
+Spawning could be more of an injector, with and fixed direction and speed. 
+The location of the spawner is part of the level design
+same with the sequence of material.
+clicking a spawn button pushed the next material,
+user may wait until similar material is in range so they clump.
+
+
+
+Later:
+
+Introduce an anti matter, that will repel other materials strongly, but on collision then both are destroyed. 
+Half of the real matter could explode into the smallest material size and scatter at speed using the screen boundary to wash off momentum, the other half is destroyed.
+
+Material follows works through the periodic table.
+Material could combine into heavier and rarer molecules
+planets may need to collect a certain amount of molecules to progess the level - in this case the planets are the collectors, 
